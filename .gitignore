@@ -1,4 +1,5 @@
-# Local secrets & virtual environments (never commit)
+# Local agent instructions & secrets/venvs (never commit)
+AGENTS.md
 .env
 .env.*
 .venv/
