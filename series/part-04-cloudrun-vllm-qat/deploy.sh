@@ -24,6 +24,7 @@
 #   MAX_MODEL_LEN          (default: 8192)
 #   ENABLE_PREFIX_CACHING  (default: true)
 #   ENFORCE_EAGER          (default: true; faster cold starts on scale-to-zero)
+#   GPU_ZONAL_REDUNDANCY   (default: false; matches Cloud Run's automatic L4 grant; set "true" if your quota is zonal-redundant)
 #   IMAGE                  (default: Vertex AI Model Garden pytorch-vllm-serve:gemma4)
 
 set -euo pipefail
@@ -37,6 +38,7 @@ QUANTIZATION="${QUANTIZATION:-compressed-tensors}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-8192}"
 ENABLE_PREFIX_CACHING="${ENABLE_PREFIX_CACHING:-true}"
 ENFORCE_EAGER="${ENFORCE_EAGER:-true}"
+GPU_ZONAL_REDUNDANCY="${GPU_ZONAL_REDUNDANCY:-false}"
 IMAGE="${IMAGE:-us-docker.pkg.dev/vertex-ai/vertex-vision-model-garden-dockers/pytorch-vllm-serve:gemma4}"
 
 if [[ -z "$PROJECT" || "$PROJECT" == "(unset)" ]]; then
@@ -91,6 +93,11 @@ case "$ACTION" in
 
     gcloud services enable run.googleapis.com --project="${PROJECT}" --quiet
 
+    REDUNDANCY_FLAG="--gpu-zonal-redundancy"
+    if [[ "$GPU_ZONAL_REDUNDANCY" == "false" ]]; then
+      REDUNDANCY_FLAG="--no-gpu-zonal-redundancy"
+    fi
+
     gcloud run deploy "${SERVICE_NAME}" \
       --project="${PROJECT}" \
       --region="${REGION}" \
@@ -102,10 +109,10 @@ case "$ACTION" in
       --memory=32Gi \
       --gpu=1 \
       --gpu-type=nvidia-l4 \
-      --no-gpu-zonal-redundancy \
+      "${REDUNDANCY_FLAG}" \
       --no-cpu-throttling \
       --min-instances=0 \
-      --max-instances=2 \
+      --max-instances=1 \
       --concurrency=16 \
       --timeout=600 \
       --port=8080 \
