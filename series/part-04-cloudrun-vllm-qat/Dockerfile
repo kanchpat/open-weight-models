@@ -13,7 +13,7 @@
 
 FROM us-docker.pkg.dev/vertex-ai/vertex-vision-model-garden-dockers/pytorch-vllm-serve:gemma4
 
-# Default to Gemma 4 E4B QAT (W4A16 compressed-tensors, Apache 2.0, ~2.5 GB weights).
+# Default to Gemma 4 E4B QAT (W4A16 compressed-tensors, Apache 2.0, 11.5 GB QAT vs. 16.0 GB BF16).
 # For the smallest footprint / fastest cold start, switch to:
 #   google/gemma-4-E2B-it-qat-w4a16-ct
 # For larger capacity on 1x L4 (24 GB VRAM), try:

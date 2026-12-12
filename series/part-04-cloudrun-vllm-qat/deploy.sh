@@ -116,7 +116,7 @@ case "$ACTION" in
       --concurrency=16 \
       --timeout=600 \
       --port=8080 \
-      --startup-probe="tcpSocket.port=8080,initialDelaySeconds=60,periodSeconds=30,timeoutSeconds=15,failureThreshold=16" \
+      --startup-probe="tcpSocket.port=8080,initialDelaySeconds=60,periodSeconds=30,timeoutSeconds=15,failureThreshold=24" \
       --no-allow-unauthenticated \
       --labels="series=open-weight-models,part=part-04" \
       "${ENV_FLAGS[@]}"
