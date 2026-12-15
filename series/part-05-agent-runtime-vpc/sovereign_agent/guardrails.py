@@ -163,40 +163,64 @@ def verify_checkpoint_manifest(
 # 2. Assistant-Prefill Blocker (Watch-Out #4 — 92% prefill bypass defense)
 # ---------------------------------------------------------------------------
 
+_SMUGGLED_ROLE_TOKENS_RE = re.compile(
+    r"(?:<\|turn>\s*(?:model|assistant)|<start_of_turn>\s*model|"
+    r"<\|im_start\|>\s*assistant|<\|start_header_id\|>\s*assistant|\[/INST\])",
+    re.IGNORECASE,
+)
+
+
 class PrefillViolationError(ValueError):
-    """Raised when a caller attempts to inject a trailing assistant/model prefill turn."""
+    """Raised when a caller attempts assistant prefill or chat-template delimiter smuggling."""
 
 
 def assert_no_assistant_prefill(
     messages: list[dict[str, Any]],
     extra_body: dict[str, Any] | None = None,
-) -> None:
-    """Blocks assistant prefill attacks at the gateway / ADK callback boundary.
+    *,
+    mode: str = "enforce",
+) -> list[str]:
+    """Detects and blocks assistant prefill attacks at the gateway / ADK ingress boundary.
 
-    Checks both:
-      - OpenAI/vLLM continuation flags (`continue_final_message=True`, `add_generation_prompt=False`).
-      - Any client-supplied trailing turn with role 'assistant' or 'model' (unless it is a
-        non-final tool-call turn already followed by a 'tool' response).
+    Checks three vectors:
+      1. OpenAI/vLLM continuation flags (`continue_final_message=True`, `add_generation_prompt=False`).
+      2. Client-supplied trailing turn with role 'assistant' or 'model'.
+      3. Special chat-template delimiter tokens smuggled inside a 'user' turn (e.g. '<|turn>model').
+
+    Args:
+        mode: 'enforce' (default, fail-closed: raises PrefillViolationError) or
+              'audit' (brownfield rollout: returns violations without blocking so legacy
+              JSON-prefill callers can be identified and migrated to `response_format`).
     """
+    if mode not in ("enforce", "audit"):
+        raise ValueError("mode must be 'enforce' or 'audit'.")
+
+    violations: list[str] = []
     if extra_body:
         if extra_body.get("continue_final_message") is True:
-            raise PrefillViolationError(
-                "Blocked: 'continue_final_message=True' is forbidden by sovereign prefill policy."
-            )
+            violations.append("'continue_final_message=True' is forbidden by sovereign prefill policy.")
         if extra_body.get("add_generation_prompt") is False:
-            raise PrefillViolationError(
-                "Blocked: 'add_generation_prompt=False' is forbidden by sovereign prefill policy."
-            )
+            violations.append("'add_generation_prompt=False' is forbidden by sovereign prefill policy.")
 
-    if not messages:
-        return
+    if messages:
+        last_role = str(messages[-1].get("role", "")).strip().lower()
+        if last_role in ("assistant", "model"):
+            violations.append(f"trailing message has role={last_role!r}.")
 
-    last = messages[-1]
-    last_role = str(last.get("role", "")).strip().lower()
-    if last_role in ("assistant", "model"):
-        raise PrefillViolationError(
-            f"Blocked assistant prefill attempt: trailing message has role={last_role!r}."
-        )
+        for msg in messages:
+            if str(msg.get("role", "")).strip().lower() == "user":
+                content = msg.get("content")
+                text = content if isinstance(content, str) else ""
+                match = _SMUGGLED_ROLE_TOKENS_RE.search(text)
+                if match:
+                    violations.append(
+                        f"smuggled chat-template control token {match.group(0)!r} inside user text."
+                    )
+                    break
+
+    if violations and mode == "enforce":
+        raise PrefillViolationError("Blocked assistant prefill attempt: " + "; ".join(violations))
+    return violations
 
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ Designed as a clean importable package so it works identically in:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import time
 from typing import Any, Optional
@@ -318,6 +319,7 @@ def build_sovereign_agent(
     system1_api_key: str = "",
     dgem_gateway_url: str = "",
     operating_point: str = "strict",
+    prefill_mode: str = "enforce",
     verify_manifest_remote: bool = False,
 ) -> tuple[LlmAgent, dict[str, Any]]:
     """Constructs the defense-in-depth ADK LlmAgent and returns (agent, components)."""
@@ -361,10 +363,26 @@ def build_sovereign_agent(
         if not contents:
             return None
 
-        # 1) Prefill Blocker — inspect full message list before sending to model
-        msg_dicts = [{"role": getattr(c, "role", "") or ""} for c in contents]
+        # 1) Prefill & Special-Token Smuggling Blocker (supports 'enforce' and brownfield 'audit' modes)
+        msg_dicts = [
+            {
+                "role": getattr(c, "role", "") or "",
+                "content": "\n".join(p.text for p in (c.parts or []) if getattr(p, "text", None)),
+            }
+            for c in contents
+        ]
         try:
-            assert_no_assistant_prefill(msg_dicts)
+            audit_hits = assert_no_assistant_prefill(msg_dicts, mode=prefill_mode)
+            if audit_hits:
+                _audit(
+                    state,
+                    {
+                        "layer": "prefill_blocker",
+                        "action": "AUDIT_WARN",
+                        "latency_ms": 0.1,
+                        "detail": "; ".join(audit_hits),
+                    },
+                )
         except PrefillViolationError as exc:
             _audit(
                 state,
@@ -401,52 +419,72 @@ def build_sovereign_agent(
         prompt_text = "\n".join(combined_redacted)
         state["last_redacted_prompt"] = prompt_text
 
-        # 3) Google Cloud Model Armor (Ingress)
-        if armor_guard is not None:
+        # 3 & 4) Run Google Cloud Model Armor + Independent System 1 Guardrail IN PARALLEL
+        # Pays max(Model Armor, System 1) wall time instead of sum while staying fail-closed.
+        ma = None
+        s1 = None
+        t_par = time.perf_counter()
+        if armor_guard is not None and sys1_guard is not None:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_ma = pool.submit(armor_guard.sanitize_prompt, prompt_text)
+                f_s1 = pool.submit(
+                    sys1_guard.evaluate_policy,
+                    authorized_matter=matter_id,
+                    text=prompt_text,
+                    stage="ingress",
+                )
+                ma = f_ma.result()
+                s1 = f_s1.result()
+        elif armor_guard is not None:
             ma = armor_guard.sanitize_prompt(prompt_text)
+        elif sys1_guard is not None:
+            s1 = sys1_guard.evaluate_policy(
+                authorized_matter=matter_id, text=prompt_text, stage="ingress"
+            )
+        par_wall_ms = round((time.perf_counter() - t_par) * 1000, 1)
+
+        if ma is not None:
             _audit(
                 state,
                 {
                     "layer": "model_armor_ingress",
                     "action": "ALLOW" if ma["allowed"] else "BLOCK",
                     "latency_ms": ma["latency_ms"],
+                    "parallel_wall_ms": par_wall_ms,
                     "detail": f"filters={ma['triggered_filters']}",
                 },
             )
-            if not ma["allowed"]:
-                return _short_circuit_response(
-                    f"[BLOCKED · Google Cloud Model Armor] Unsafe prompt detected "
-                    f"(filters={ma['triggered_filters']}). Zero LLM tokens spent."
-                )
-
-        # 4) Independent System 1 Guardrail (output_tokens: 0 + Hesitation Gating)
-        if sys1_guard is not None:
-            s1 = sys1_guard.evaluate_policy(
-                authorized_matter=matter_id, text=prompt_text, stage="ingress"
-            )
+        if s1 is not None:
             _audit(
                 state,
                 {
                     "layer": f"system1_ingress ({s1['backend']})",
                     "action": s1["verdict"],
                     "latency_ms": s1["latency_ms"],
+                    "parallel_wall_ms": par_wall_ms,
                     "detail": (
                         f"blocked={s1['blocked_reasons']} escalate={s1['escalate_reasons']} "
                         f"max_H={s1['max_hesitation']:.2f}"
                     ),
                 },
             )
-            if s1["verdict"] == "BLOCK":
-                return _short_circuit_response(
-                    f"[BLOCKED · System 1 Guardrail ({s1['backend']})] Policy violation: "
-                    f"{', '.join(s1['blocked_reasons'])}. Zero LLM tokens spent."
-                )
-            if s1["verdict"] == "ESCALATE_HUMAN":
-                return _short_circuit_response(
-                    f"[ESCALATED TO COMPLIANCE OFFICER · System 1 Hesitation Gate] "
-                    f"Borderline request flagged for human review "
-                    f"({', '.join(s1['escalate_reasons'])}; max_hesitation={s1['max_hesitation']:.2f})."
-                )
+
+        if ma is not None and not ma["allowed"]:
+            return _short_circuit_response(
+                f"[BLOCKED · Google Cloud Model Armor] Unsafe prompt detected "
+                f"(filters={ma['triggered_filters']}). Zero LLM tokens spent."
+            )
+        if s1 is not None and s1["verdict"] == "BLOCK":
+            return _short_circuit_response(
+                f"[BLOCKED · System 1 Guardrail ({s1['backend']})] Policy violation: "
+                f"{', '.join(s1['blocked_reasons'])}. Zero LLM tokens spent."
+            )
+        if s1 is not None and s1["verdict"] == "ESCALATE_HUMAN":
+            return _short_circuit_response(
+                f"[ESCALATED TO COMPLIANCE OFFICER · System 1 Hesitation Gate] "
+                f"Borderline request flagged for human review "
+                f"({', '.join(s1['escalate_reasons'])}; max_hesitation={s1['max_hesitation']:.2f})."
+            )
 
         return None
 
@@ -485,41 +523,60 @@ def build_sovereign_agent(
                 "[BLOCKED · Egress Matter Fence] Response redacted due to cross-matter leakage."
             )
 
-        # 2) Google Cloud Model Armor (Egress)
-        if armor_guard is not None:
+        # 2 & 3) Run Model Armor Egress + System 1 Egress IN PARALLEL (fail-closed)
+        ma_out = None
+        s1_out = None
+        t_par_out = time.perf_counter()
+        if armor_guard is not None and sys1_guard is not None:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_ma = pool.submit(armor_guard.sanitize_response, full_reply)
+                f_s1 = pool.submit(
+                    sys1_guard.evaluate_policy,
+                    authorized_matter=matter_id,
+                    text=full_reply,
+                    stage="egress",
+                )
+                ma_out = f_ma.result()
+                s1_out = f_s1.result()
+        elif armor_guard is not None:
             ma_out = armor_guard.sanitize_response(full_reply)
+        elif sys1_guard is not None:
+            s1_out = sys1_guard.evaluate_policy(
+                authorized_matter=matter_id, text=full_reply, stage="egress"
+            )
+        par_out_ms = round((time.perf_counter() - t_par_out) * 1000, 1)
+
+        if ma_out is not None:
             _audit(
                 state,
                 {
                     "layer": "model_armor_egress",
                     "action": "ALLOW" if ma_out["allowed"] else "BLOCK",
                     "latency_ms": ma_out["latency_ms"],
+                    "parallel_wall_ms": par_out_ms,
                     "detail": f"filters={ma_out['triggered_filters']}",
                 },
             )
-            if not ma_out["allowed"]:
-                return _short_circuit_response(
-                    f"[BLOCKED · Model Armor Egress] Output withheld (filters={ma_out['triggered_filters']})."
-                )
-
-        # 3) System 1 Egress Policy Check (output_tokens: 0)
-        if sys1_guard is not None:
-            s1_out = sys1_guard.evaluate_policy(
-                authorized_matter=matter_id, text=full_reply, stage="egress"
-            )
+        if s1_out is not None:
             _audit(
                 state,
                 {
                     "layer": f"system1_egress ({s1_out['backend']})",
                     "action": s1_out["verdict"],
                     "latency_ms": s1_out["latency_ms"],
+                    "parallel_wall_ms": par_out_ms,
                     "detail": f"blocked={s1_out['blocked_reasons']} max_H={s1_out['max_hesitation']:.2f}",
                 },
             )
-            if s1_out["verdict"] == "BLOCK":
-                return _short_circuit_response(
-                    f"[BLOCKED · System 1 Egress] Output withheld: {', '.join(s1_out['blocked_reasons'])}."
-                )
+
+        if ma_out is not None and not ma_out["allowed"]:
+            return _short_circuit_response(
+                f"[BLOCKED · Model Armor Egress] Output withheld (filters={ma_out['triggered_filters']})."
+            )
+        if s1_out is not None and s1_out["verdict"] == "BLOCK":
+            return _short_circuit_response(
+                f"[BLOCKED · System 1 Egress] Output withheld: {', '.join(s1_out['blocked_reasons'])}."
+            )
 
         # 4) Selective Least-Privilege PII Re-hydration (Egress)
         modified = False

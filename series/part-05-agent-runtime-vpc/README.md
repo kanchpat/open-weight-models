@@ -29,6 +29,16 @@ Regulated teams leave closed APIs to escape silent vendor model updates — yet 
 | **PII / PHI Leakage & Cross-Matter Data Disclosure** | [OWASP `LLM02:2025` (Sensitive Info Disclosure)](https://genai.owasp.org/llm-top-10/) · [OWASP Agentic `ASI03` (Identity & Privilege Abuse)](https://genai.owasp.org/) | **Step 2, Step 4 & `S1`/`S2`/`S6`:** **Cloud DLP** matter-scoped PII vault + selective egress re-hydration + hard matter-bound tools & egress fence |
 | **Excessive Agency & Unauthorized High-Risk Tool Actions** | [OWASP `LLM06:2025` (Excessive Agency)](https://genai.owasp.org/llm-top-10/) · [OWASP Agentic `ASI02` (Tool Misuse)](https://genai.owasp.org/) | **Step 3c, Step 4 & `S5`/`S6`:** `System 1` binding-commitment policy + Shannon hesitation (`H / ln 2`) escalation to human compliance review + read-only tool scope |
 
+### Practical Production Challenges & Nuanced Fixes
+
+| Practical Challenge | What Breaks in Production | Nuanced Architectural Fix |
+| :--- | :--- | :--- |
+| **1. Prefill blocker false positives & blind spots** | Blanket tail-role blocking breaks legacy JSON-brace prefill and multi-agent handoffs (`Agent A → Agent B`); tail-only checks miss mid-history forgery and raw `<\|turn>model` token smuggling. | Start brownfield apps in **`prefill_mode="audit"`** (`guardrails.py`), migrate JSON callers to `response_format`, enforce blocking strictly at untrusted external ingress, store history server-side (`VertexAiSessionService`), and block raw chat-template control tokens inside user text. |
+| **2. Guardrail latency stacking** | Running Cloud DLP → Model Armor → `System 1` sequentially adds `sum(latencies)` on every turn. | Execute **Model Armor + `System 1` in parallel** (`ThreadPoolExecutor` in `agent.py`, paying `max` instead of `sum` wall time), and graduate `System 1` to in-VPC Apache 2.0 `dgem` (`5.8–84 ms`). |
+| **3. Binary blocking vs. false positives on edge cases** | Cranking thresholds to `strict` blocks legitimate legal/compliance queries referencing restricted topics or public filings. | Use **3-way hesitation gating** (`ALLOW` / `ESCALATE_HUMAN` / `BLOCK`) and tune operating points (`strict` / `balanced` / `permissive`) per workflow risk tier rather than globally. |
+| **4. PII over-redaction degrading answer quality** | Masking every entity breaks multi-turn reasoning; blanket re-hydration leaks regulated identifiers. | Use deterministic matter-scoped placeholders (`[EMAIL_1]`) paired with **least-privilege egress re-hydration** (restore counsel email; keep SSN & wire accounts permanently masked). |
+| **5. `SHA-256` pinning vs. the 6-week checkpoint treadmill (*Watch-Out #7*)** | Immutable pinning stops silent drift, yet teams still need to upgrade to newer checkpoints every 6–12 weeks. | Version `checkpoint_manifest.json` via Git PRs gated by your automated red-team & rubric eval suite — making upgrades explicit, auditable releases rather than accidental drift. |
+
 ## Lab 4 notebooks
 
 | Notebook | What it shows | Runs on | Open |
