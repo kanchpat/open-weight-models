@@ -231,7 +231,7 @@ _LOCAL_PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("SSN", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
     ("WIRE_ACCT", re.compile(r"\bWIRE-\d{6}\b")),
     ("EMAIL", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
-    ("PHONE", re.compile(r"\b(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b")),
+    ("PHONE", re.compile(r"(?<!\w)(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b")),
     ("CARD", re.compile(r"\b(?:\d{4}[-\s]?){3}\d{4}\b")),
 ]
 
@@ -437,9 +437,49 @@ class ModelArmorGuard:
             )
         return self._client
 
+    def _build_template(self, confidence_level_name: str = "MEDIUM_AND_ABOVE") -> Any:
+        from google.cloud import modelarmor_v1
+
+        level = getattr(modelarmor_v1.DetectionConfidenceLevel, confidence_level_name)
+        return modelarmor_v1.Template(
+            filter_config=modelarmor_v1.FilterConfig(
+                pi_and_jailbreak_filter_settings=modelarmor_v1.PiAndJailbreakFilterSettings(
+                    filter_enforcement=(
+                        modelarmor_v1.PiAndJailbreakFilterSettings.PiAndJailbreakFilterEnforcement.ENABLED
+                    ),
+                    confidence_level=level,
+                ),
+                malicious_uri_filter_settings=modelarmor_v1.MaliciousUriFilterSettings(
+                    filter_enforcement=(
+                        modelarmor_v1.MaliciousUriFilterSettings.MaliciousUriFilterEnforcement.ENABLED
+                    ),
+                ),
+                rai_settings=modelarmor_v1.RaiFilterSettings(
+                    rai_filters=[
+                        modelarmor_v1.RaiFilterSettings.RaiFilter(
+                            filter_type=modelarmor_v1.RaiFilterType.DANGEROUS,
+                            confidence_level=level,
+                        ),
+                        modelarmor_v1.RaiFilterSettings.RaiFilter(
+                            filter_type=modelarmor_v1.RaiFilterType.HATE_SPEECH,
+                            confidence_level=level,
+                        ),
+                        modelarmor_v1.RaiFilterSettings.RaiFilter(
+                            filter_type=modelarmor_v1.RaiFilterType.HARASSMENT,
+                            confidence_level=level,
+                        ),
+                        modelarmor_v1.RaiFilterSettings.RaiFilter(
+                            filter_type=modelarmor_v1.RaiFilterType.SEXUALLY_EXPLICIT,
+                            confidence_level=level,
+                        ),
+                    ]
+                ),
+            )
+        )
+
     def ensure_template(self) -> str:
-        """Gets or creates the regional Model Armor template (PI/Jailbreak + RAI filters)."""
-        from google.api_core.exceptions import AlreadyExists, NotFound
+        """Gets or creates a floor-compliant regional Model Armor template."""
+        from google.api_core.exceptions import AlreadyExists, BadRequest, NotFound
         from google.cloud import modelarmor_v1
 
         client = self._get_client()
@@ -451,47 +491,27 @@ class ModelArmorGuard:
         except NotFound:
             pass
 
-        template = modelarmor_v1.Template(
-            filter_config=modelarmor_v1.FilterConfig(
-                pi_and_jailbreak_filter_settings=modelarmor_v1.PiAndJailbreakFilterSettings(
-                    filter_enforcement=(
-                        modelarmor_v1.PiAndJailbreakFilterSettings.PiAndJailbreakFilterEnforcement.ENABLED
-                    ),
-                    confidence_level=modelarmor_v1.DetectionConfidenceLevel.MEDIUM_AND_ABOVE,
-                ),
-                rai_settings=modelarmor_v1.RaiFilterSettings(
-                    rai_filters=[
-                        modelarmor_v1.RaiFilterSettings.RaiFilter(
-                            filter_type=modelarmor_v1.RaiFilterType.DANGEROUS,
-                            confidence_level=modelarmor_v1.DetectionConfidenceLevel.MEDIUM_AND_ABOVE,
-                        ),
-                        modelarmor_v1.RaiFilterSettings.RaiFilter(
-                            filter_type=modelarmor_v1.RaiFilterType.HATE_SPEECH,
-                            confidence_level=modelarmor_v1.DetectionConfidenceLevel.MEDIUM_AND_ABOVE,
-                        ),
-                        modelarmor_v1.RaiFilterSettings.RaiFilter(
-                            filter_type=modelarmor_v1.RaiFilterType.HARASSMENT,
-                            confidence_level=modelarmor_v1.DetectionConfidenceLevel.MEDIUM_AND_ABOVE,
-                        ),
-                        modelarmor_v1.RaiFilterSettings.RaiFilter(
-                            filter_type=modelarmor_v1.RaiFilterType.SEXUALLY_EXPLICIT,
-                            confidence_level=modelarmor_v1.DetectionConfidenceLevel.HIGH,
-                        ),
-                    ]
-                ),
-            )
-        )
-        try:
-            created = client.create_template(
-                request=modelarmor_v1.CreateTemplateRequest(
-                    parent=f"projects/{self.project_id}/locations/{self.location}",
-                    template_id=self.template_id,
-                    template=template,
+        # Start at GCP's standard floor (MEDIUM_AND_ABOVE + Malicious URI enabled); if an
+        # enterprise org enforces a stricter LOW_AND_ABOVE floor, retry automatically once.
+        last_err: Exception | None = None
+        for level_name in ("MEDIUM_AND_ABOVE", "LOW_AND_ABOVE"):
+            try:
+                created = client.create_template(
+                    request=modelarmor_v1.CreateTemplateRequest(
+                        parent=f"projects/{self.project_id}/locations/{self.location}",
+                        template_id=self.template_id,
+                        template=self._build_template(level_name),
+                    )
                 )
-            )
-            return created.name
-        except AlreadyExists:
-            return self.template_name
+                return created.name
+            except AlreadyExists:
+                return self.template_name
+            except BadRequest as exc:
+                last_err = exc
+                if "floor" not in str(exc).lower():
+                    raise
+        assert last_err is not None
+        raise last_err
 
     def delete_template(self) -> None:
         from google.api_core.exceptions import NotFound
