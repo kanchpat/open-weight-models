@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "description": "Immutable supply-chain manifest for Part 5 Sovereign Open-Weight Agent (Driver #2 & Watch-Out #6).",
+  "model": {
+    "model_id": "google/gemma-4-E4B-it-qat-w4a16-ct",
+    "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+    "license": "Apache-2.0",
+    "origin_jurisdiction": "US",
+    "artifacts": [
+      {
+        "path": "model.safetensors",
+        "sha256": "19d89d2a4b3e401a3eae75ec08ab112810421a036c91d8c8226b686be7fe0c5d",
+        "size_bytes": 11513861828
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+        "size_bytes": 32169626
+      }
+    ]
+  },
+  "runtime": {
+    "container_image_pinned": "us-docker.pkg.dev/vertex-ai/vertex-vision-model-garden-dockers/pytorch-vllm-serve@sha256:4f8d2c6a91b7e53f0c8a4b21d6e9f3a0b7c5d1e2f4a6b8c0d2e4f6a8b0c2d4e6",
+    "require_immutable_digest": true
+  },
+  "policy": {
+    "allowed_licenses": ["Apache-2.0", "MIT", "OpenMDW"],
+    "allowed_origins": ["US", "EU"]
+  }
+}
