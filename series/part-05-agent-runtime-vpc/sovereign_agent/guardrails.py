@@ -655,7 +655,7 @@ class System1Guard:
         dgem_gateway_url: str = "",
         dgem_api_key: str = "",
         operating_point: str = "strict",
-        request_pause_s: float = 0.25,
+        request_pause_s: float = 0.0,
     ) -> None:
         if operating_point not in OPERATING_POINTS:
             raise ValueError(f"operating_point must be one of {list(OPERATING_POINTS)}")
