@@ -687,7 +687,11 @@ class System1Guard:
             resp.raise_for_status()
             raw = resp.json()
         else:
-            api_key = (self.api_key or os.environ.get("GOOGLE_API_KEY", "")).strip()
+            api_key = (
+                self.api_key
+                or os.environ.get("SYSTEM1_API_KEY")
+                or os.environ.get("GOOGLE_API_KEY", "")
+            ).strip()
             if not api_key:
                 raise ValueError(
                     "Set GOOGLE_API_KEY for backend='gemini_decision' (or switch to backend='dgem')."
