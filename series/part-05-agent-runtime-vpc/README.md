@@ -1,4 +1,4 @@
-# Part 5 (Dec 11, 2026): Sovereign & Matter-Isolated Agents — In-VPC Open Weights + System 1 Guardrails on Agent Runtime
+# Part 5 (Dec 16, 2026): Sovereign & Matter-Isolated Agents — In-VPC Open Weights + System 1 Guardrails on Agent Runtime
 
 > **Authored & Built by:** Kanchana Patlolla & Anusha Sabbineni  
 > **⚠️ Unofficial Google Guide:** Independent practitioner guide — not an officially supported Google product, official Google Cloud documentation, or legal/financial advice. Views expressed are the authors' own.

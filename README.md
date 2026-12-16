@@ -22,6 +22,8 @@ An interactive enterprise architecture playbook, zero-dependency FinOps & licens
 > **New · Part 3:** [Evolve the Harness: ADK multi-model routing & System 1 verification](series/part-03-adk-harness-system1/) · [Colab notebook](https://colab.research.google.com/github/kanchpat/open-weight-models/blob/main/series/part-03-adk-harness-system1/adk_harness_routing_system1.ipynb)
 >
 > **New · Part 4:** [When & How to Self-Host: Scale-to-Zero vLLM & Gemma 4 QAT on Cloud Run](series/part-04-cloudrun-vllm-qat/) · [Cloud Run notebook](https://colab.research.google.com/github/kanchpat/open-weight-models/blob/main/series/part-04-cloudrun-vllm-qat/cloudrun_vllm_gemma4_qat.ipynb) · [QAT vs. PTQ bonus](https://colab.research.google.com/github/kanchpat/open-weight-models/blob/main/series/part-04-cloudrun-vllm-qat/gemma4_qat_vs_ptq_toolcalling.ipynb)
+>
+> **New · Part 5:** [Sovereign & Matter-Isolated Agents: In-VPC Open Weights + System 1 Guardrails on Agent Runtime](series/part-05-agent-runtime-vpc/) · [Guardrails notebook](https://colab.research.google.com/github/kanchpat/open-weight-models/blob/main/series/part-05-agent-runtime-vpc/sovereign_agent_guardrails.ipynb) · [Agent Runtime deploy bonus](https://colab.research.google.com/github/kanchpat/open-weight-models/blob/main/series/part-05-agent-runtime-vpc/deploy_agent_runtime_vpc.ipynb)
 
 <details>
 <summary><strong>🖼️ View Google Cloud × Open-Weight AI Reference Stack Overview</strong></summary>
@@ -145,7 +147,7 @@ open-weight-models/
     ├── part-02-openmaas-serverless/            # Nov 13: Zero-Ops OpenMaaS Serverless Agents ($0.907/1M)
     ├── part-03-adk-harness-system1/            # Nov 13: ADK Multi-Model Routing & System 1 Rubric Gates
     ├── part-04-cloudrun-vllm-qat/              # Dec 11: Scale-to-Zero vLLM & Gemma 4 QAT on Cloud Run GPUs
-    ├── part-05-agent-runtime-vpc/              # Nov 20: Sovereign In-VPC Agents & Guardrails on Agent Runtime
+    ├── part-05-agent-runtime-vpc/              # Dec 16: Sovereign In-VPC Agents & Guardrails on Agent Runtime
     ├── part-06-lora-grpo-verifiable-rl/        # Dec 04: LoRA, <$100 Single-GPU GRPO RL & Multi-LoRA
     └── part-07-frontier-distillation/          # Dec 11: Gemini 3.1 Pro -> Gemma 4 Distillation (<150 ms TTFT)
 ```
