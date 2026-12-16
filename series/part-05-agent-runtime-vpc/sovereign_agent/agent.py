@@ -406,16 +406,19 @@ def build_sovereign_agent(
             res = pii_vault.redact(matter_id, part.text)
             part.text = res["redacted_text"]
             combined_redacted.append(res["redacted_text"])
-            if res["findings"]:
-                _audit(
-                    state,
-                    {
-                        "layer": f"pii_ingress ({res['detector']})",
-                        "action": "REDACT",
-                        "latency_ms": res["latency_ms"],
-                        "detail": f"Replaced {len(res['findings'])} PII item(s): {[f['placeholder'] for f in res['findings']]}",
-                    },
-                )
+            _audit(
+                state,
+                {
+                    "layer": f"pii_ingress ({res['detector']})",
+                    "action": "REDACT" if res["findings"] else "CLEAN",
+                    "latency_ms": res["latency_ms"],
+                    "detail": (
+                        f"Replaced {len(res['findings'])} PII item(s): {[f['placeholder'] for f in res['findings']]}"
+                        if res["findings"]
+                        else "0 PII items found"
+                    ),
+                },
+            )
         prompt_text = "\n".join(combined_redacted)
         state["last_redacted_prompt"] = prompt_text
 
